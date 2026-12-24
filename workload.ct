@@ -63,6 +63,8 @@ export type WorkloadArgs = Infer<typeof workloadSchema>;
 export interface WorkloadHandle {
   name: string;
   port?: number;
+  /** Name and first port of the rendered Service: what a route goes to. */
+  service: { name: string; port?: number };
   url(scheme?: string): string | undefined;
 }
 
@@ -99,8 +101,14 @@ function servicePorts(a: WorkloadArgs) {
     return { name: "http", ports: own === undefined ? [{ port: a.port }] : own };
   }
   const [first, ...rest] = own;
-  return { name: first.name as string, ports: [{ targetPort: null, ...first }, ...rest] };
+  return { name: first.name as string, ports: [{ port: null, targetPort: null, ...first }, ...rest] };
 }
+
+// `serviceOverrides` can rename the Service and give it other ports than the container's.
+const serviceRef = (a: WorkloadArgs): WorkloadHandle["service"] => ({
+  name: a.serviceOverrides?.name ?? a.name,
+  port: servicePorts(a).ports?.[0]?.port ?? undefined,
+});
 
 function render(a: WorkloadArgs, handle: WorkloadHandle) {
   const env = a.env && Object.fromEntries(Object.entries(a.env).filter(([, v]) => v !== false));
@@ -168,6 +176,7 @@ export const workload = factory(workloadSchema, (args): WorkloadHandle => {
   const handle: WorkloadHandle = {
     name: args.name,
     port: args.port,
+    service: serviceRef(args),
     url(scheme?: string) {
       if (!enabled) return undefined;
       const hostPort = `${args.name}:${args.port}`;

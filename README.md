@@ -81,8 +81,10 @@ What is inside the fields of a custom resource (`postgres({ storage: ... })`,
 ### `workload` — `workload.ct`
 
 Deployment + Service for any pod (web app, cache, worker, sidecar), built on
-`app.web` of k8s-factories. Returns `{ name, port, url(scheme?) }`; `url` is the
-in-cluster address.
+`app.web` of k8s-factories. Returns `{ name, port, service, url(scheme?) }`; `url` is
+the in-cluster address made of the `name` and `port` options. `service` is
+`{ name, port }` of the rendered Service, with its first port: the routes of
+`expose` go there, also when `serviceOverrides` changes the name or the ports.
 
 > `webApp` is kept as a `@deprecated` alias for `workload` — migrate when you
 > next touch `main.ct`. Internally identical.
@@ -134,6 +136,10 @@ Volumes:
 | `vol.emptyDir({ sizeLimit? })` | `emptyDir` |
 | `vol.configMap(name)`, `vol.secret(name)` | the ConfigMap or Secret as files |
 
+The name of a volume in the pod is its mount path in lower case, with `-` in place
+of anything but letters and digits. Two paths that give the same name, such as
+`/app/a.json` and `/app/a-json`, are an error.
+
 Overrides take the fields of `spec` at the top level, next to `labels` and
 `annotations`. They merge deeply: objects key by key, lists of named items (such
 as `containers`) by `name`, other lists are replaced, and `null` removes a field.
@@ -170,7 +176,8 @@ Routes a host to workloads: an Istio `VirtualService` (default) or an `Ingress`.
 | `ingressClassName` | string, `ingress` only | the default class of the cluster |
 | `annotations` | map, `ingress` only | — |
 
-`destination` is what `workload()` returns, or a Service manifest (its first port).
+`destination` is what `workload()` returns, or a Service manifest. The route goes to
+the first port of the Service, not to the container port.
 
 `tls` of `istio`. By default nothing is created: the shared `default/default`
 gateway already has its certificate.
@@ -284,7 +291,7 @@ this directly — the bundle wires `dbSecret` from the postgres `secret`.
 | `command` | string[] | required |
 | `imagePullSecrets` | string[] | `[]` |
 | `dbSecret` | `{ name, key }` | `{ name: "db", key: "endpoint" }` |
-| `env` | list of `{ name, value?, valueFrom? }`; replaces the default | `DATABASE_URL` from `dbSecret` |
+| `env` | list of `{ name, value?, valueFrom? }` or `{ name, ...env.secret(name, key) }`; replaces the default | `DATABASE_URL` from `dbSecret` |
 | `backoffLimit` | number | `3` |
 | `activeDeadlineSeconds` | number | `120` |
 | `ttlSecondsAfterFinished` | number | `300` |

@@ -5,7 +5,7 @@ import { certificate, gateway, gatewaySelector, gatewayServers, virtualService }
 const ISSUER = "letsencrypt-prod";
 
 type Destination =
-  | { name: string; port?: number }
+  | { name: string; port?: number; service?: { name: string; port?: number } }
   | { metadata: { name: string }; spec: { ports?: { port: number }[] } };
 
 const routeSchema = z.object({ prefix: z.string(), destination: open<Destination>() });
@@ -71,7 +71,7 @@ export function checkInline(e: InlineExpose | undefined) {
 
 function backend(e: ExposeArgs, route: Route) {
   const d = route.destination;
-  const [name, port] = "metadata" in d ? [d.metadata.name, d.spec.ports?.[0]?.port] : [d.name, d.port];
+  const { name, port } = "metadata" in d ? { name: d.metadata.name, port: d.spec.ports?.[0]?.port } : d.service ?? d;
   if (port === undefined) throw new Error(`expose "${e.name}": the destination of route "${route.prefix}" has no port`);
   return { name, port };
 }

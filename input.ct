@@ -29,10 +29,11 @@ export const checkEach = (key: string, schema: ZType<any>, items: unknown[]) =>
   checkAt([key], z.array(schema.optional()), items.map((item) => item || undefined));
 
 // Objects from `Values` throw when a key they do not have is read. A copy lets
-// the factories read optional fields; undefined fields are left out of it.
+// the factories read optional fields; undefined fields are left out of it. A
+// reference from `env` stays as it is: a copy would lose its hidden marker.
 function plain<T>(value: T): T {
   if (Array.isArray(value)) return value.map(plain) as T;
-  if (!isObject(value)) return value;
+  if (!isObject(value) || "__env" in value) return value;
   return Object.fromEntries(
     Object.entries(value)
       .filter(([, v]) => v !== undefined)

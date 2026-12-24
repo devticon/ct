@@ -249,7 +249,7 @@ spec:
         - destination:
             host: api
             port:
-              number: 3000
+              number: 80
 ---
 apiVersion: networking.istio.io/v1
 kind: VirtualService

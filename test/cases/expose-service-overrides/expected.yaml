@@ -1,0 +1,394 @@
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: unnamed
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: unnamed
+  namespace: test
+spec:
+  ports:
+    - port: 80
+      targetPort: 3000
+  selector:
+    app: unnamed
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: named
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: named-svc
+  namespace: test
+spec:
+  ports:
+    - name: http
+      port: 80
+      targetPort: 3000
+    - name: admin
+      port: 81
+  selector:
+    app: named
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: renamed
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: renamed-svc
+  namespace: test
+spec:
+  ports:
+    - port: 3000
+  selector:
+    app: renamed
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: client
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: client
+  namespace: test
+spec:
+  ports:
+    - port: 3000
+  selector:
+    app: client
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: unnamed
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: unnamed
+  namespace: test
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: unnamed
+  template:
+    metadata:
+      labels:
+        app: unnamed
+    spec:
+      containers:
+        - image: api:1
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          name: unnamed
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            limits:
+              cpu: 500m
+              memory: 256Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: named
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: named
+  namespace: test
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: named
+  template:
+    metadata:
+      labels:
+        app: named
+    spec:
+      containers:
+        - image: api:1
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          name: named
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            limits:
+              cpu: 500m
+              memory: 256Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: renamed
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: renamed
+  namespace: test
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: renamed
+  template:
+    metadata:
+      labels:
+        app: renamed
+    spec:
+      containers:
+        - image: api:1
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          name: renamed
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            limits:
+              cpu: 500m
+              memory: 256Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: client
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: client
+  namespace: test
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: client
+  template:
+    metadata:
+      labels:
+        app: client
+    spec:
+      containers:
+        - env:
+            - name: URL
+              value: http://named:3000
+            - name: NAME
+              value: named
+            - name: PORT
+              value: "3000"
+          image: client:1
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          name: client
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            limits:
+              cpu: 500m
+              memory: 256Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: named
+  namespace: test
+spec:
+  rules:
+    - host: named.example.com
+      http:
+        paths:
+          - backend:
+              service:
+                name: named-svc
+                port:
+                  number: 80
+            path: /
+            pathType: Prefix
+  tls:
+    - hosts:
+        - named.example.com
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: ingress
+  namespace: test
+spec:
+  rules:
+    - host: ingress.example.com
+      http:
+        paths:
+          - backend:
+              service:
+                name: unnamed
+                port:
+                  number: 80
+            path: /unnamed
+            pathType: Prefix
+          - backend:
+              service:
+                name: named-svc
+                port:
+                  number: 80
+            path: /named
+            pathType: Prefix
+          - backend:
+              service:
+                name: renamed-svc
+                port:
+                  number: 3000
+            path: /renamed
+            pathType: Prefix
+  tls:
+    - hosts:
+        - ingress.example.com
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: unnamed
+  namespace: test
+spec:
+  gateways:
+    - default/default
+  hosts:
+    - unnamed.example.com
+  http:
+    - match:
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: unnamed
+            port:
+              number: 80
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: renamed
+  namespace: test
+spec:
+  gateways:
+    - default/default
+  hosts:
+    - renamed.example.com
+  http:
+    - match:
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: renamed-svc
+            port:
+              number: 3000
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: istio
+  namespace: test
+spec:
+  gateways:
+    - default/default
+  hosts:
+    - istio.example.com
+  http:
+    - match:
+        - uri:
+            prefix: /unnamed
+      route:
+        - destination:
+            host: unnamed
+            port:
+              number: 80
+    - match:
+        - uri:
+            prefix: /named
+      route:
+        - destination:
+            host: named-svc
+            port:
+              number: 80
+    - match:
+        - uri:
+            prefix: /renamed
+      route:
+        - destination:
+            host: renamed-svc
+            port:
+              number: 3000

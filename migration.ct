@@ -6,6 +6,7 @@ const envSchema = z.object({
   name: z.string(),
   value: z.string().optional(),
   valueFrom: open<Record<string, any>>().optional(),
+  __env: z.boolean().optional().describe("Marker k8s-factories puts on env.secret and env.config; not rendered."),
 });
 
 /** The options `postgres({ migration })` takes too. */
@@ -39,7 +40,7 @@ export const dbMigrationJob = factory(dbMigrationJobSchema, (args) => {
 
   const tagShort = String(args.tag).slice(0, 12);
   const dbSecret = args.dbSecret ?? { name: "db", key: "endpoint" };
-  const containerEnv = args.env ?? [
+  const containerEnv = args.env?.map(({ __env, ...entry }) => entry) ?? [
     {
       name: "DATABASE_URL",
       valueFrom: { secretKeyRef: dbSecret },
