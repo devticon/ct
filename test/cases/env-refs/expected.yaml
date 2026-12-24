@@ -44,6 +44,21 @@ spec:
                 secretKeyRef:
                   key: b
                   name: a
+            - name: SECRET_COPY
+              valueFrom:
+                secretKeyRef:
+                  key: b
+                  name: a
+            - name: CONFIG_COPY
+              valueFrom:
+                configMapKeyRef:
+                  key: d
+                  name: c
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  key: endpoint
+                  name: db
           image: api:1
           livenessProbe:
             httpGet:

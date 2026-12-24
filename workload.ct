@@ -110,8 +110,15 @@ const serviceRef = (a: WorkloadArgs): WorkloadHandle["service"] => ({
   port: servicePorts(a).ports?.[0]?.port ?? undefined,
 });
 
+// A copy such as `{ ...env.secret("db", "url") }` has lost the hidden marker of
+// env.ct, and app.web would render it as the text "[object Object]".
+const marked = (v: EnvMap[string]): EnvMap[string] =>
+  isObject(v) && isObject(v.valueFrom) ? { __env: true, valueFrom: v.valueFrom } : v;
+
 function render(a: WorkloadArgs, handle: WorkloadHandle) {
-  const env = a.env && Object.fromEntries(Object.entries(a.env).filter(([, v]) => v !== false));
+  const env = a.env && Object.fromEntries(
+    Object.entries(a.env).filter(([, v]) => v !== false).map(([k, v]) => [k, marked(v)]),
+  );
   const { name: portName, ports } = servicePorts(a);
   const resources = a.resources ?? "medium";
 

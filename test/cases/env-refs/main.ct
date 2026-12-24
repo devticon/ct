@@ -33,6 +33,13 @@ workload({
   name: "api",
   image: "api:1",
   port: 3000,
-  env: { SECRET: env.secret("a", "b"), BASE: baseEnv.secret("a", "b") },
+  env: {
+    SECRET: env.secret("a", "b"),
+    BASE: baseEnv.secret("a", "b"),
+    // A copy of a reference is still a reference.
+    SECRET_COPY: { ...env.secret("a", "b") },
+    CONFIG_COPY: { ...env.configMap("c", "d") },
+    DATABASE_URL: { ...db.envUrl()! },
+  },
   deploymentOverrides: { template: { spec: { initContainers: [{ name: "init", image: "api:1", env: list }] } } },
 });
