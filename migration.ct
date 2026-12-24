@@ -1,18 +1,33 @@
-import { job } from "github.com/cloudticon/k8s@master/resources/batch/v1";
+import { job, z, type Infer } from "./k8s.ct";
+import { enabledField, factory, open } from "./input.ct";
 
-export interface DbMigrationJobArgs {
-  enabled?: boolean;
-  name: string;
-  image: string;
-  tag: string;
-  command: string[];
-  imagePullSecrets?: string[];
-  dbSecret?: { name: string; key: string };
-  env?: Array<{ name: string; value?: string; valueFrom?: any }>;
-  backoffLimit?: number;
-  activeDeadlineSeconds?: number;
-  ttlSecondsAfterFinished?: number;
-}
+const dbSecretSchema = z.object({ name: z.string(), key: z.string() });
+const envSchema = z.object({
+  name: z.string(),
+  value: z.string().optional(),
+  valueFrom: open<Record<string, any>>().optional(),
+  __env: z.boolean().optional().describe("Marker k8s-factories puts on env.secret and env.config; not rendered."),
+});
+
+/** The options `postgres({ migration })` takes too. */
+export const migrationShape = {
+  enabled: enabledField,
+  image: z.string().describe("Full image reference, with the tag."),
+  // A tag of digits only comes from values as a number.
+  tag: z.intOrString().describe("Its first 12 characters end the Job name, so a new tag runs a new Job."),
+  command: z.array(z.string()),
+  imagePullSecrets: z.array(z.string()).optional(),
+  env: z.array(envSchema).optional().describe("Replaces the default DATABASE_URL."),
+  backoffLimit: z.number().optional().describe("Default 3."),
+  activeDeadlineSeconds: z.number().optional().describe("Default 120."),
+  ttlSecondsAfterFinished: z.number().optional().describe("Default 300."),
+};
+const dbMigrationJobSchema = z.object({
+  ...migrationShape,
+  name: z.string(),
+  dbSecret: dbSecretSchema.optional().describe('Source of DATABASE_URL (default { name: "db", key: "endpoint" }).'),
+});
+export type DbMigrationJobArgs = Infer<typeof dbMigrationJobSchema>;
 
 // Helm hooks (post-install/post-upgrade) have no ct equivalent. This factory
 // re-runs the migration whenever the image tag changes by suffixing the Job
@@ -20,12 +35,12 @@ export interface DbMigrationJobArgs {
 //
 // Default env injects DATABASE_URL from `dbSecret` (defaults to db/endpoint).
 // Pass `env` to add or replace the env block.
-export const dbMigrationJob = (args: DbMigrationJobArgs) => {
+export const dbMigrationJob = factory(dbMigrationJobSchema, (args) => {
   if (args.enabled === false) return;
 
   const tagShort = String(args.tag).slice(0, 12);
   const dbSecret = args.dbSecret ?? { name: "db", key: "endpoint" };
-  const containerEnv = args.env ?? [
+  const containerEnv = args.env?.map(({ __env, ...entry }) => entry) ?? [
     {
       name: "DATABASE_URL",
       valueFrom: { secretKeyRef: dbSecret },
@@ -40,7 +55,7 @@ export const dbMigrationJob = (args: DbMigrationJobArgs) => {
     template: {
       spec: {
         restartPolicy: "Never",
-        imagePullSecrets: (args.imagePullSecrets ?? []).map((n: string) => ({
+        imagePullSecrets: (args.imagePullSecrets ?? []).map((n) => ({
           name: n,
         })),
         containers: [
@@ -54,4 +69,4 @@ export const dbMigrationJob = (args: DbMigrationJobArgs) => {
       },
     },
   } as any);
-};
+});

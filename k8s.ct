@@ -1,0 +1,25 @@
+// Library imports, in one place so a version bump is one line per library.
+// The generated *-cloudticon-com/*.ts files import cloudticon/k8s themselves:
+// bump them together, ct refuses two versions of one package.
+export {
+  checkInput,
+  defineFactory,
+  horizontalPodAutoscaler,
+  ingress,
+  job,
+  persistentVolumeClaim,
+  resource,
+  z,
+  type Factory,
+  type Infer,
+  type InferShape,
+  type ZType,
+} from "github.com/cloudticon/k8s@v1.36.2";
+export {
+  app,
+  env as baseEnv,
+  vol as baseVol,
+  type EnvMap,
+  type EnvSource,
+  type Volume as BaseVolume,
+} from "github.com/cloudticon/k8s-factories@v1.1.0";

@@ -1,0 +1,50 @@
+import { baseVol, persistentVolumeClaim, z, type BaseVolume, type Infer } from "./k8s.ct";
+import { checkAt, isObject } from "./input.ct";
+
+const pvcSchema = z.object({
+  size: z.string(),
+  storageClass: z.string().optional(),
+  accessMode: z.string().optional(),
+});
+type PvcVolume = { pvc: Infer<typeof pvcSchema> };
+
+/** A claim created with the workload, the name of an existing claim, or a pod volume. */
+export type Volume = string | PvcVolume | BaseVolume;
+
+/** `vol` of k8s-factories plus `pvc` and the names Devticon projects use. */
+export const vol = {
+  ...baseVol,
+  pvc: (opts: PvcVolume["pvc"]): PvcVolume => ({ pvc: opts }),
+  emptyDir: (opts?: { sizeLimit?: string }): BaseVolume => ({ emptyDir: opts ?? {} }),
+  configMap: baseVol.config,
+};
+
+const isPvc = (v: Volume): v is PvcVolume => isObject(v) && "pvc" in v;
+
+export function checkVolumes(volumes: Record<string, Volume> = {}) {
+  for (const [path, v] of Object.entries(volumes)) {
+    if (isPvc(v)) checkAt(["volumes", path, "pvc"], pvcSchema, v.pvc);
+  }
+}
+
+/** Creates the claims of `vol.pvc` and returns volumes `app.web` takes. */
+export function podVolumes(app: string, volumes: Record<string, Volume> = {}) {
+  const out: Record<string, BaseVolume> = {};
+  for (const [path, v] of Object.entries(volumes)) {
+    if (typeof v === "string") {
+      out[path] = baseVol.claim(v);
+    } else if (isPvc(v)) {
+      const name = `${app}-${path.replace(/^\//, "").replace(/\//g, "-")}`;
+      persistentVolumeClaim({
+        name,
+        accessModes: [v.pvc.accessMode ?? "ReadWriteOnce"],
+        resources: { requests: { storage: v.pvc.size } },
+        storageClassName: v.pvc.storageClass,
+      } as any);
+      out[path] = baseVol.claim(name);
+    } else {
+      out[path] = v;
+    }
+  }
+  return out;
+}

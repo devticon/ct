@@ -1,0 +1,3 @@
+import { prometheusServiceMonitor } from "github.com/devticon/ct@v0.0.0-test";
+
+prometheusServiceMonitor({ name: "a", appLabel: "a", port: "http", intervl: "5s" } as any);

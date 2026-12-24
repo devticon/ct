@@ -1,0 +1,446 @@
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: api
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: api
+  namespace: test
+spec:
+  ports:
+    - port: 3000
+  selector:
+    app: api
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: api
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: api
+  namespace: test
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: api
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      containers:
+        - env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  key: endpoint
+                  name: db
+            - name: OTEL_SERVICE_NAME
+              value: api
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://tempo:4317
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: http/protobuf
+            - name: OTEL_SERVICE_VERSION
+              value: "1"
+            - name: OTEL_TRACES_SAMPLER
+              value: parentbased_traceidratio
+            - name: OTEL_TRACES_SAMPLER_ARG
+              value: "0.1"
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: deployment.environment=dev,team=core
+            - name: GRAFANA_TEMPO_BASE_URL
+              value: https://grafana.example.com
+          image: api:1
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          name: api
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            limits:
+              cpu: 500m
+              memory: 256Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: postgres-db-migrate-0123456789ab
+  namespace: test
+spec:
+  activeDeadlineSeconds: 120
+  backoffLimit: 3
+  template:
+    spec:
+      containers:
+        - command:
+            - migrate
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  key: endpoint
+                  name: db
+          image: api:0123456789abcdef
+          name: migrate
+      imagePullSecrets:
+        - name: ghcr
+      restartPolicy: Never
+  ttlSecondsAfterFinished: 300
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: seed-1
+  namespace: test
+spec:
+  activeDeadlineSeconds: 10
+  backoffLimit: 1
+  template:
+    spec:
+      containers:
+        - command:
+            - seed
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  key: url
+                  name: other-db
+          image: api:1
+          name: migrate
+      imagePullSecrets: []
+      restartPolicy: Never
+  ttlSecondsAfterFinished: 20
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: own-env-1
+  namespace: test
+spec:
+  activeDeadlineSeconds: 120
+  backoffLimit: 3
+  template:
+    spec:
+      containers:
+        - command:
+            - seed
+          env:
+            - name: A
+              value: b
+          image: api:1
+          name: migrate
+      imagePullSecrets: []
+      restartPolicy: Never
+  ttlSecondsAfterFinished: 300
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: example.com
+  namespace: istio-system
+spec:
+  dnsNames:
+    - example.com
+    - '*.example.com'
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: letsencrypt-cf-prod
+  secretName: example.com
+---
+apiVersion: networking.istio.io/v1beta1
+kind: Gateway
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-100"
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: custom
+  namespace: test
+spec:
+  selector:
+    app: istio-gateway
+  servers:
+    - hosts:
+        - example.com
+        - '*.example.com'
+      port:
+        name: http
+        number: 80
+        protocol: HTTP
+      tls:
+        httpsRedirect: true
+    - hosts:
+        - example.com
+        - '*.example.com'
+      port:
+        name: https
+        number: 443
+        protocol: HTTPS
+      tls:
+        credentialName: example.com
+        mode: SIMPLE
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  labels:
+    app: api
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+    dashboard: main
+  name: api-main
+  namespace: test
+spec:
+  allowCrossNamespaceImport: true
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana
+  json: |-
+    {
+      "title": "Main"
+    }
+  resyncPeriod: 5m
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  labels:
+    app: obs
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+    dashboard: main
+  name: obs-main
+  namespace: test
+spec:
+  allowCrossNamespaceImport: false
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana
+  json: |-
+    {
+      "title": "Main"
+    }
+  resyncPeriod: 1m
+---
+apiVersion: apps.cloudticon.com/v1alpha1
+kind: Postgres
+metadata:
+  labels:
+    a: b
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: postgres
+  namespace: test
+spec:
+  instances: 2
+  secret: db
+  storage:
+    size: 20Gi
+---
+apiVersion: apps.cloudticon.com/v1alpha1
+kind: Postgres
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: other
+  namespace: test
+spec:
+  secret: other-db
+---
+apiVersion: apps.cloudticon.com/v1alpha1
+kind: ProjectSecrets
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: main
+  namespace: test
+spec:
+  env: dev
+  project: p
+---
+apiVersion: apps.cloudticon.com/v1alpha1
+kind: ProjectSecrets
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: extra
+  namespace: test
+spec:
+  env: dev
+  project: p
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  labels:
+    app: api
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+    release: prometheus-kube-prometheus
+  name: api
+  namespace: test
+spec:
+  endpoints:
+    - honorLabels: false
+      interval: 30s
+      path: /metrics
+      port: http
+      scrapeTimeout: 10s
+  selector:
+    matchLabels:
+      app: api
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  labels:
+    app: api
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+    release: r
+  name: obs
+  namespace: test
+spec:
+  endpoints:
+    - honorLabels: true
+      interval: 1m
+      path: /m
+      port: http
+      scrapeTimeout: 5s
+  selector:
+    matchLabels:
+      app: api
+---
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: single
+  namespace: test
+spec:
+  gateways:
+    - default/default
+    - custom
+  hosts:
+    - single.example.com
+  http:
+    - match:
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: api
+            port:
+              number: 80
+          weight: 100
+---
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: own
+  namespace: test
+spec:
+  gateways:
+    - infra/main
+  hosts:
+    - own.example.com
+  http:
+    - match:
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: api
+            port:
+              number: 80
+          weight: 100
+---
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: plain
+  namespace: test
+spec:
+  gateways:
+    - default/default
+  hosts:
+    - plain.example.com
+  http:
+    - match:
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: api
+            port:
+              number: 80
+          weight: 100
+---
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: custom
+  namespace: test
+spec:
+  gateways:
+    - default/default
+    - custom
+  hosts:
+    - example.com
+  http:
+    - match:
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: api
+            port:
+              number: 80
+          weight: 100

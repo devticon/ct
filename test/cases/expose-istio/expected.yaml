@@ -1,0 +1,85 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: cert-cert
+  namespace: istio-system
+spec:
+  dnsNames:
+    - cert.example.com
+  issuerRef:
+    kind: ClusterIssuer
+    name: letsencrypt-prod
+  secretName: cert-tls
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: own-cert
+  namespace: istio-system
+spec:
+  dnsNames:
+    - named.example.com
+  issuerRef:
+    kind: ClusterIssuer
+    name: own
+  secretName: own-secret
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: cert
+  namespace: test
+spec:
+  gateways:
+    - default/default
+  hosts:
+    - cert.example.com
+  http:
+    - match:
+        - uri:
+            prefix: /docs
+      route:
+        - destination:
+            host: docs
+            port:
+              number: 80
+    - match:
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: api
+            port:
+              number: 3000
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: named
+  namespace: test
+spec:
+  gateways:
+    - infra/main
+  hosts:
+    - named.example.com
+  http:
+    - match:
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: api
+            port:
+              number: 3000

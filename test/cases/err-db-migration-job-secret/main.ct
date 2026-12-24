@@ -1,0 +1,3 @@
+import { dbMigrationJob } from "github.com/devticon/ct@v0.0.0-test";
+
+dbMigrationJob({ name: "a", image: "x:1", tag: "1", command: ["migrate"], dbSecret: { name: "db", keys: "url" } } as any);

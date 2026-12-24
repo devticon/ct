@@ -1,0 +1,3 @@
+import { webApp } from "github.com/devticon/ct@v0.0.0-test";
+
+webApp({ name: "a", image: "x:1", port: 3000, replcas: 3 } as any);

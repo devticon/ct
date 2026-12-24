@@ -1,0 +1,53 @@
+import { dbMigrationJob, grafanaDashboards, infisicalSecrets, observability, postgres, prometheusServiceMonitor, route, singleHostRoute, workload } from "github.com/devticon/ct@v0.0.0-test";
+
+infisicalSecrets({ project: "p", env: "dev" });
+infisicalSecrets({ name: "extra", project: "p", env: "dev" });
+
+const db = postgres({
+  name: "postgres",
+  instances: 2,
+  storage: { size: "20Gi" },
+  labels: { a: "b" },
+  migration: { image: "api:0123456789abcdef", tag: "0123456789abcdef", command: ["migrate"], imagePullSecrets: ["ghcr"] },
+});
+postgres({ name: "other", secret: "other-db" });
+dbMigrationJob({
+  name: "seed",
+  image: "api:1",
+  tag: "1",
+  command: ["seed"],
+  dbSecret: { name: "other-db", key: "url" },
+  backoffLimit: 1,
+  activeDeadlineSeconds: 10,
+  ttlSecondsAfterFinished: 20,
+});
+dbMigrationJob({ name: "own-env", image: "api:1", tag: "1", command: ["seed"], env: [{ name: "A", value: "b" }] });
+
+singleHostRoute({ name: "single", host: "single.example.com", serviceHost: "api", servicePort: 80, customGateway: true });
+singleHostRoute({ name: "own", host: "own.example.com", serviceHost: "api", servicePort: 80, gateways: ["infra/main"] });
+route({ name: "plain", host: "plain.example.com", serviceHost: "api", servicePort: 80, customGateway: false });
+route({ name: "custom", host: "example.com", serviceHost: "api", servicePort: 80, customGateway: { httpsRedirect: true } });
+
+prometheusServiceMonitor({ name: "api", appLabel: "api", port: "http" });
+grafanaDashboards({ app: "api", instanceLabel: "grafana", dashboards: [{ id: "main", json: { title: "Main" } }] });
+const obs = observability({
+  serviceName: "api",
+  endpoint: "http://tempo:4317",
+  serviceVersion: "1",
+  deploymentEnv: "dev",
+  protocol: "http/protobuf",
+  tracesSampler: "parentbased_traceidratio",
+  tracesSamplerArg: "0.1",
+  resourceAttributes: "team=core",
+  grafanaTempoBaseUrl: "https://grafana.example.com",
+  serviceMonitor: { name: "obs", port: "http", path: "/m", interval: "1m", scrapeTimeout: "5s", honorLabels: true, release: "r" },
+  dashboards: {
+    app: "obs",
+    instanceLabel: "grafana",
+    resyncPeriod: "1m",
+    allowCrossNamespaceImport: false,
+    entries: [{ id: "main", json: { title: "Main" } }],
+  },
+});
+
+workload({ name: "api", image: "api:1", port: 3000, env: { DATABASE_URL: db.envUrl(), ...obs.env } });
