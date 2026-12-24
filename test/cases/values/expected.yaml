@@ -1,0 +1,300 @@
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: api
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: api
+  namespace: test
+spec:
+  ports:
+    - port: 80
+  selector:
+    app: api
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: api
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: api
+  namespace: test
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: api
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      containers:
+        - image: api:1
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 3000
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          name: api
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            limits:
+              memory: 1Gi
+          volumeMounts:
+            - mountPath: /data
+              name: data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: claim
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: api
+  namespace: test
+spec:
+  maxReplicas: 2
+  metrics: []
+  minReplicas: 1
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: api
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: db-db-migrate-1234567
+  namespace: test
+spec:
+  activeDeadlineSeconds: 120
+  backoffLimit: 3
+  template:
+    spec:
+      containers:
+        - command:
+            - migrate
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  key: endpoint
+                  name: db
+          image: api:1
+          name: migrate
+      imagePullSecrets: []
+      restartPolicy: Never
+  ttlSecondsAfterFinished: 300
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: web-cert
+  namespace: istio-system
+spec:
+  dnsNames:
+    - web.example.com
+  issuerRef:
+    kind: ClusterIssuer
+    name: letsencrypt-prod
+  secretName: web-tls
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: api.example.com
+  namespace: istio-system
+spec:
+  dnsNames:
+    - api.example.com
+    - '*.api.example.com'
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: letsencrypt-cf-prod
+  secretName: api.example.com
+---
+apiVersion: networking.istio.io/v1beta1
+kind: Gateway
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-100"
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: custom
+  namespace: test
+spec:
+  selector:
+    app: istio-gateway
+  servers:
+    - hosts:
+        - api.example.com
+        - '*.api.example.com'
+      port:
+        name: http
+        number: 80
+        protocol: HTTP
+      tls:
+        httpsRedirect: true
+    - hosts:
+        - api.example.com
+        - '*.api.example.com'
+      port:
+        name: https
+        number: 443
+        protocol: HTTPS
+      tls:
+        credentialName: api.example.com
+        mode: SIMPLE
+---
+apiVersion: grafana.integreatly.org/v1beta1
+kind: GrafanaDashboard
+metadata:
+  labels:
+    app: api
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+    dashboard: main
+  name: api-main
+  namespace: test
+spec:
+  allowCrossNamespaceImport: true
+  instanceSelector:
+    matchLabels:
+      dashboards: grafana
+  json: |-
+    {
+      "title": "Main"
+    }
+  resyncPeriod: 5m
+---
+apiVersion: apps.cloudticon.com/v1alpha1
+kind: Postgres
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: db
+  namespace: test
+spec:
+  secret: db
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  labels:
+    app: api
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+    release: prometheus-kube-prometheus
+  name: api
+  namespace: test
+spec:
+  endpoints:
+    - honorLabels: false
+      interval: 30s
+      path: /metrics
+      port: http
+      scrapeTimeout: 10s
+  selector:
+    matchLabels:
+      app: api
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: api
+  namespace: test
+spec:
+  gateways:
+    - default/default
+  hosts:
+    - api.example.com
+  http:
+    - match:
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: api
+            port:
+              number: 3000
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: web
+  namespace: test
+spec:
+  gateways:
+    - default/default
+  hosts:
+    - web.example.com
+  http:
+    - match:
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: api
+            port:
+              number: 3000
+---
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: custom
+  namespace: test
+spec:
+  gateways:
+    - default/default
+    - custom
+  hosts:
+    - api.example.com
+  http:
+    - match:
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: api
+            port:
+              number: 80
+          weight: 100

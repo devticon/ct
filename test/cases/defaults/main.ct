@@ -1,0 +1,11 @@
+import { expose, workload } from "github.com/devticon/ct@v0.0.0-test";
+
+workload({ name: "api", image: "api:1", port: 3000, expose: { host: "api.example.com" } });
+workload({ name: "redis", image: "redis:7-alpine", port: 6379, probes: false });
+expose({
+  name: "web",
+  host: "web.example.com",
+  routes: [
+    { prefix: "/", destination: { metadata: { name: "api" }, spec: { ports: [{ port: 3000 }] } } },
+  ],
+});

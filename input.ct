@@ -1,0 +1,47 @@
+import { checkInput, defineFactory, z, type Factory, type Infer, type ZType } from "./k8s.ct";
+
+/** A field `z` cannot describe (a union): any value at runtime, `T` in TypeScript. */
+export const typed = <T,>() => z.unknown() as ZType<T>;
+/** An object whose fields are not checked: `T` in TypeScript. */
+export const open = <T extends object>() => z.record(z.unknown()) as ZType<any> as ZType<T>;
+
+export const enabledField = z.boolean().optional().describe("false renders nothing (default true).");
+
+export const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * Checks a value whose schema depends on the value itself (a preset name or an
+ * object). `at` is the path of the field, so an error reads `probes.liveness.path`.
+ */
+export function checkAt(at: string[], schema: ZType<any>, value: unknown) {
+  let s = schema;
+  let v = value;
+  for (const key of [...at].reverse()) {
+    s = z.object({ [key]: s });
+    v = { [key]: v };
+  }
+  checkInput(s, v);
+}
+
+/** Checks the items of a list; the ones left out (false, null, undefined) are skipped. */
+export const checkEach = (key: string, schema: ZType<any>, items: unknown[]) =>
+  checkAt([key], z.array(schema.optional()), items.map((item) => item || undefined));
+
+// Objects from `Values` throw when a key they do not have is read. A copy lets
+// the factories read optional fields; undefined fields are left out of it.
+function plain<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(plain) as T;
+  if (!isObject(value)) return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, v]) => v !== undefined)
+      .map(([k, v]) => [k, plain(v)]),
+  ) as T;
+}
+
+/** `defineFactory` whose function gets a plain copy of the checked input. */
+export const factory = <T extends ZType<any>, R>(
+  schema: T,
+  fn: (input: Infer<T>) => R,
+): Factory<Infer<T>, R> => defineFactory(schema, (input) => fn(plain(input)));

@@ -1,0 +1,51 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: own.example.com
+  namespace: istio-system
+spec:
+  dnsNames:
+    - own.example.com
+    - '*.own.example.com'
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: own
+  secretName: own.example.com
+---
+apiVersion: networking.istio.io/v1beta1
+kind: Gateway
+metadata:
+  annotations:
+    argocd.argoproj.io/sync-wave: "-100"
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: custom
+  namespace: test
+spec:
+  selector:
+    app: own
+  servers:
+    - hosts:
+        - own.example.com
+        - '*.own.example.com'
+      port:
+        name: http
+        number: 80
+        protocol: HTTP
+      tls:
+        httpsRedirect: false
+    - hosts:
+        - own.example.com
+        - '*.own.example.com'
+      port:
+        name: https
+        number: 443
+        protocol: HTTPS
+      tls:
+        credentialName: own.example.com
+        mode: SIMPLE

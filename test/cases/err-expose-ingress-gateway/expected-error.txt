@@ -1,0 +1,2 @@
+main.ct:3:
+gateway: unknown field "gateway"

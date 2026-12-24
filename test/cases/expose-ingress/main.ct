@@ -1,0 +1,14 @@
+import { expose } from "github.com/devticon/ct@v0.0.0-test";
+
+const api = { metadata: { name: "api" }, spec: { ports: [{ port: 3000 }] } };
+
+expose({ type: "ingress", name: "plain", host: "plain.example.com", routes: [{ prefix: "/", destination: api }] });
+expose({
+  type: "ingress",
+  name: "tls",
+  host: "tls.example.com",
+  ingressClassName: "nginx",
+  annotations: { a: "b" },
+  tls: { secretName: "tls" },
+  routes: [{ prefix: "/api", destination: api }],
+});

@@ -1,0 +1,3 @@
+main.ct:3:
+dashboards.entires: unknown field "entires"
+did you mean "entries"?

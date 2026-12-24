@@ -1,51 +1,64 @@
-import { createFactory } from "github.com/cloudticon/k8s-factories@master";
-import type {
-  FactoryExposeConfig,
-  FactoryWebAppConfig,
-} from "github.com/cloudticon/k8s-factories@master/types.ct";
+import { app, horizontalPodAutoscaler, z, type EnvMap, type Infer } from "./k8s.ct";
+import { checkAt, enabledField, factory, isObject, open, typed } from "./input.ct";
+import { checkInline, renderExpose, type InlineExpose } from "./expose.ct";
+import { checkProbes, podProbes, type Probes } from "./probes.ct";
+import { checkVolumes, podVolumes, type Volume } from "./volumes.ct";
 
-const factory = createFactory({
-  networking: {
-    type: "istio",
-    gateway: "default/default",
-    tls: {
-      issuer: "letsencrypt-prod",
-      createCertificate: false,
-      createGateway: false,
-    },
+export { expose, type ExposeArgs } from "./expose.ct";
+
+const quantities = z.record(typed<string | number>());
+const resourcesSchema = z.object({ requests: quantities.optional(), limits: quantities.optional() });
+type Resources = Infer<typeof resourcesSchema>;
+const presetSchema = z.enum(["small", "medium", "large"]);
+type ResourcePreset = Infer<typeof presetSchema>;
+
+const presets: Record<ResourcePreset, Resources> = {
+  small: {
+    requests: { cpu: "50m", memory: "64Mi" },
+    limits: { cpu: "200m", memory: "128Mi" },
   },
-  resourcePresets: {
-    small: {
-      requests: { cpu: "50m", memory: "64Mi" },
-      limits: { cpu: "200m", memory: "128Mi" },
-    },
-    medium: {
-      requests: { cpu: "100m", memory: "128Mi" },
-      limits: { cpu: "500m", memory: "256Mi" },
-    },
-    large: {
-      requests: { cpu: "200m", memory: "256Mi" },
-      limits: { cpu: "1000m", memory: "512Mi" },
-    },
+  medium: {
+    requests: { cpu: "100m", memory: "128Mi" },
+    limits: { cpu: "500m", memory: "256Mi" },
   },
-  webApp: {
-    defaults: {
-      replicas: 2,
-      probes: "/health",
-      resources: "medium",
-    },
+  large: {
+    requests: { cpu: "200m", memory: "256Mi" },
+    limits: { cpu: "1000m", memory: "512Mi" },
   },
-  expose: {
-    defaults: {},
-  },
+};
+
+const hpaSchema = z.object({
+  min: z.number(),
+  max: z.number(),
+  cpu: z.number().optional(),
+  memory: z.number().optional(),
 });
 
-type EnvVal = NonNullable<FactoryWebAppConfig["env"]>[string] | false;
+type Overrides = Record<string, any>;
 
-export interface WorkloadArgs extends Omit<FactoryWebAppConfig, "env"> {
-  enabled?: boolean;
-  env?: Record<string, EnvVal>;
-}
+const workloadSchema = z.object({
+  enabled: enabledField,
+  name: z.string(),
+  image: z.string(),
+  port: z.number().describe("Container and Service port."),
+  replicas: z.number().optional().describe("Number of pods (default 2)."),
+  command: z.array(z.string()).optional(),
+  args: z.array(z.string()).optional(),
+  tty: z.boolean().optional(),
+  env: open<EnvMap>().optional().describe("Variable name → value, env.secret or env.configMap; undefined, null and false leave it out."),
+  volumes: z.record(typed<Volume>()).optional().describe("Mount path → vol.* or the name of an existing claim."),
+  resources: typed<ResourcePreset | Resources>().optional().describe("small, medium (default), large or { requests, limits }."),
+  probes: typed<Probes>().optional().describe("false, a path (default /health) or { path, port, liveness, readiness, startup }."),
+  hpa: hpaSchema.optional().describe("HorizontalPodAutoscaler; cpu and memory are target use in %."),
+  labels: z.record(z.string()).optional().describe("On the pods and the Service."),
+  annotations: z.record(z.string()).optional().describe("On the Deployment and the pods."),
+  imagePullSecrets: z.array(z.string()).optional(),
+  serviceType: z.enum(["ClusterIP", "NodePort", "LoadBalancer"]).optional(),
+  expose: typed<InlineExpose>().optional().describe("The options of expose() without name and routes, plus routePrefix."),
+  deploymentOverrides: open<Overrides>().optional().describe("Deep merge into the Deployment (spec fields at the top level); null removes a field."),
+  serviceOverrides: open<Overrides>().optional().describe("Deep merge into the Service (spec fields at the top level); null removes a field."),
+});
+export type WorkloadArgs = Infer<typeof workloadSchema>;
 
 export interface WorkloadHandle {
   name: string;
@@ -53,40 +66,114 @@ export interface WorkloadHandle {
   url(scheme?: string): string | undefined;
 }
 
+// app.web sets a rolling strategy; Devticon leaves it to Kubernetes. A strategy
+// from the overrides replaces the one of app.web instead of merging into it.
+function strategyPatch(own?: Overrides | null) {
+  if (!own) return null;
+  return {
+    type: null,
+    ...own,
+    rollingUpdate: own.rollingUpdate ? { maxSurge: null, maxUnavailable: null, ...own.rollingUpdate } : null,
+  };
+}
+
+function deploymentPatch(a: WorkloadArgs) {
+  const own = a.deploymentOverrides ?? {};
+  // app.web also puts `labels` on the Deployment itself; here they are for the pods and the Service.
+  const noLabels = Object.fromEntries(Object.keys(a.labels ?? {}).map((k) => [k, null]));
+  return {
+    // Not the `replicas` option: that one adds a PodDisruptionBudget.
+    replicas: a.replicas ?? 2,
+    ...own,
+    labels: { ...noLabels, ...own.labels },
+    strategy: strategyPatch(own.strategy),
+  };
+}
+
+// Ports stay unnamed: Istio picks the protocol by the port name, and a workload
+// can be redis as well as HTTP. app.web names them and `patch` merges named lists
+// by name, so for overrides with named ports it gets the first of those names.
+function servicePorts(a: WorkloadArgs) {
+  const own = a.serviceOverrides?.ports;
+  if (!Array.isArray(own) || !own.every((p) => typeof p.name === "string") || !own.length) {
+    return { name: "http", ports: own === undefined ? [{ port: a.port }] : own };
+  }
+  const [first, ...rest] = own;
+  return { name: first.name as string, ports: [{ targetPort: null, ...first }, ...rest] };
+}
+
+function render(a: WorkloadArgs, handle: WorkloadHandle) {
+  const env = a.env && Object.fromEntries(Object.entries(a.env).filter(([, v]) => v !== false));
+  const { name: portName, ports } = servicePorts(a);
+  const resources = a.resources ?? "medium";
+
+  app.web({
+    name: a.name,
+    image: a.image,
+    command: a.command,
+    args: a.args,
+    ports: { [portName]: a.port },
+    env,
+    volumes: podVolumes(a.name, a.volumes),
+    resources: typeof resources === "string" ? presets[resources] : resources,
+    probes: podProbes(a.probes ?? "/health", a.port),
+    labels: a.labels,
+    annotations: a.annotations,
+    podAnnotations: a.annotations,
+    imagePullSecrets: a.imagePullSecrets,
+    // Project images may run as root.
+    securityContext: false,
+    patch: {
+      container: { tty: a.tty || undefined, ports: [{ containerPort: a.port }] },
+      workload: deploymentPatch(a),
+      service: { type: a.serviceType, ...a.serviceOverrides, ports },
+    },
+  });
+
+  // Not the `scaling` option of app.web: that one adds a PodDisruptionBudget.
+  if (a.hpa) {
+    const metric = (name: string, averageUtilization?: number) =>
+      averageUtilization
+        ? [{ type: "Resource", resource: { name, target: { type: "Utilization", averageUtilization } } }]
+        : [];
+    horizontalPodAutoscaler({
+      name: a.name,
+      scaleTargetRef: { apiVersion: "apps/v1", kind: "Deployment", name: a.name },
+      minReplicas: a.hpa.min,
+      maxReplicas: a.hpa.max,
+      metrics: [...metric("cpu", a.hpa.cpu), ...metric("memory", a.hpa.memory)],
+    } as any);
+  }
+
+  if (a.expose) {
+    const { routePrefix, ...rest } = a.expose;
+    renderExpose({ ...rest, name: a.name, routes: [{ prefix: routePrefix ?? "/", destination: handle }] });
+  }
+}
+
 // Generic Deployment + Service factory. Replaces `webApp` (kept as deprecated
-// alias). Extras over base: `enabled` toggle, `env` drops undefined/false
-// entries (no more conditional spreads), and a `url(scheme?)` helper that
-// returns the in-cluster address — or undefined when disabled / portless.
-export const workload = (args: WorkloadArgs): WorkloadHandle => {
+// alias). Extras over app.web: Devticon defaults, `enabled` toggle, `env` drops
+// undefined/null/false entries (no more conditional spreads), and a
+// `url(scheme?)` helper that returns the in-cluster address — or undefined when
+// disabled.
+export const workload = factory(workloadSchema, (args): WorkloadHandle => {
+  if (args.resources !== undefined) {
+    checkAt(["resources"], isObject(args.resources) ? resourcesSchema : presetSchema, args.resources);
+  }
+  checkProbes(args.probes);
+  checkVolumes(args.volumes);
+  checkInline(args.expose);
+
   const enabled = args.enabled !== false;
   const handle: WorkloadHandle = {
     name: args.name,
     port: args.port,
     url(scheme?: string) {
-      if (!enabled || args.port == null) return undefined;
+      if (!enabled) return undefined;
       const hostPort = `${args.name}:${args.port}`;
       return scheme ? `${scheme}://${hostPort}` : hostPort;
     },
   };
-  if (!enabled) return handle;
-
-  const { enabled: _e, env, ...rest } = args;
-  const cleanEnv = env
-    ? (Object.fromEntries(
-        Object.entries(env).filter(([, v]) => v !== undefined && v !== false),
-      ) as FactoryWebAppConfig["env"])
-    : undefined;
-
-  factory.webApp({ ...rest, ...(cleanEnv && { env: cleanEnv }) });
+  if (enabled) render(args, handle);
   return handle;
-};
-
-export interface ExposeArgs extends FactoryExposeConfig {
-  enabled?: boolean;
-}
-
-export const expose = (args: ExposeArgs) => {
-  if (args.enabled === false) return;
-  const { enabled: _e, ...rest } = args;
-  return factory.expose(rest as FactoryExposeConfig);
-};
+});

@@ -1,0 +1,33 @@
+import { customGateway, dbMigrationJob, env, expose, grafanaDashboards, infisicalSecrets, observability, otelEnv, postgres, prometheusServiceMonitor, route, singleHostRoute, workload } from "github.com/devticon/ct@v0.0.0-test";
+
+const off = { enabled: false };
+const image = { image: "a:1", tag: "1", command: ["migrate"] };
+const otel = { serviceName: "a", endpoint: "http://tempo:4317", serviceVersion: "1", deploymentEnv: "dev" };
+const host = { name: "a", host: "a.example.com", serviceHost: "a", servicePort: 80 };
+
+const redis = workload({ ...off, name: "redis", image: "redis:7", port: 6379, volumes: { "/data": "claim" } });
+const db = postgres({ ...off, name: "db", migration: image });
+const obs = observability({ ...off, ...otel, serviceMonitor: { port: "http" } });
+expose({ ...off, name: "a", host: "a.example.com", routes: [] });
+infisicalSecrets({ ...off, project: "p", env: "dev" });
+customGateway({ ...off, host: "a.example.com", httpsRedirect: true });
+singleHostRoute({ ...off, ...host });
+route({ ...off, ...host, customGateway: { httpsRedirect: true } });
+dbMigrationJob({ ...off, ...image, name: "a" });
+prometheusServiceMonitor({ ...off, name: "a", appLabel: "a", port: "http" });
+grafanaDashboards({ ...off, app: "a", instanceLabel: "grafana", dashboards: [{ id: "main", json: {} }] });
+
+// The handles keep their shape.
+workload({
+  name: "a",
+  image: "a:1",
+  port: 80,
+  env: {
+    REDIS_NAME: redis.name,
+    REDIS_PORT: redis.port,
+    REDIS_URL: redis.url("redis"),
+    DATABASE_URL: db.envUrl(),
+    OBSERVABILITY: Object.keys(obs.env).length,
+    OTEL: Object.keys(otelEnv({ ...off, ...otel })).length,
+  },
+});

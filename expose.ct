@@ -1,0 +1,142 @@
+import { ingress, z, type Infer, type ZType } from "./k8s.ct";
+import { checkAt, checkEach, enabledField, factory, open, typed } from "./input.ct";
+import { certificate, gateway, gatewaySelector, gatewayServers, virtualService } from "./istio.ct";
+
+const ISSUER = "letsencrypt-prod";
+
+type Destination =
+  | { name: string; port?: number }
+  | { metadata: { name: string }; spec: { ports?: { port: number }[] } };
+
+const routeSchema = z.object({ prefix: z.string(), destination: open<Destination>() });
+type Route = Infer<typeof routeSchema>;
+
+const istioShape = {
+  host: z.string(),
+  gateway: z.string().optional().describe("istio: the Gateway, as namespace/name (default default/default)."),
+  tls: z.object({
+    issuer: z.string().optional(),
+    secretName: z.string().optional(),
+    certificateName: z.string().optional(),
+    createCertificate: z.boolean().optional(),
+    createGateway: z.boolean().optional(),
+  }).optional(),
+};
+const ingressShape = {
+  host: z.string(),
+  ingressClassName: z.string().optional().describe("ingress: the IngressClass (default: the cluster default)."),
+  annotations: z.record(z.string()).optional().describe("ingress: annotations of the Ingress."),
+  tls: z.object({ secretName: z.string() }).optional(),
+};
+const exposeShape = {
+  enabled: enabledField,
+  name: z.string(),
+  routes: z.array(typed<Route | false | null | undefined>()).describe("{ prefix, destination }; false, null and undefined are left out."),
+};
+const inlineShape = {
+  routePrefix: z.string().optional().describe("Path prefix sent to the workload (default /)."),
+};
+
+const istioType = { type: typed<"istio">().optional() };
+const ingressType = { type: typed<"ingress">() };
+const istioSchema = z.object({ ...istioType, ...exposeShape, ...istioShape });
+const ingressSchema = z.object({ ...ingressType, ...exposeShape, ...ingressShape });
+const istioInlineSchema = z.object({ ...istioType, ...istioShape, ...inlineShape });
+const ingressInlineSchema = z.object({ ...ingressType, ...ingressShape, ...inlineShape });
+
+type IstioExpose = Infer<typeof istioSchema>;
+type IngressExpose = Infer<typeof ingressSchema>;
+export type ExposeArgs = IstioExpose | IngressExpose;
+export type InlineExpose = Infer<typeof istioInlineSchema> | Infer<typeof ingressInlineSchema>;
+
+const typeField = z.enum(["istio", "ingress"]).optional().describe("What to render: a VirtualService (default) or an Ingress.");
+/** The options of both types; `checkType` then checks those of the type in use. */
+const anySchema = z.object({
+  type: typeField,
+  ...exposeShape,
+  ...istioShape,
+  ...ingressShape,
+  tls: open<object>().optional().describe("istio: { issuer, secretName, certificateName, createCertificate, createGateway }; ingress: { secretName }."),
+}) as ZType<any> as ZType<ExposeArgs>;
+
+const isIngress = <T extends { type?: string }>(e: T): e is Extract<T, { type: "ingress" }> => e.type === "ingress";
+
+/** Checks the `expose` option of a workload. */
+export function checkInline(e: InlineExpose | undefined) {
+  if (e === undefined) return;
+  checkAt(["expose"], z.record(typed()), e);
+  checkAt(["expose", "type"], typeField, e.type);
+  checkAt(["expose"], isIngress(e) ? ingressInlineSchema : istioInlineSchema, e);
+}
+
+function backend(e: ExposeArgs, route: Route) {
+  const d = route.destination;
+  const [name, port] = "metadata" in d ? [d.metadata.name, d.spec.ports?.[0]?.port] : [d.name, d.port];
+  if (port === undefined) throw new Error(`expose "${e.name}": the destination of route "${route.prefix}" has no port`);
+  return { name, port };
+}
+
+const routesOf = (e: ExposeArgs) =>
+  e.routes.filter((r): r is Route => Boolean(r)).map((r) => ({ prefix: r.prefix, ...backend(e, r) }));
+
+function viaIstio(e: IstioExpose) {
+  const routes = routesOf(e);
+  const tls = e.tls ?? {};
+  const secretName = tls.secretName ?? `${e.name}-tls`;
+  if (tls.createCertificate) {
+    certificate({
+      name: tls.certificateName ?? `${e.name}-cert`,
+      namespace: "istio-system",
+      secretName,
+      issuerRef: { kind: "ClusterIssuer", name: tls.issuer ?? ISSUER },
+      dnsNames: [e.host],
+    });
+  }
+  const ownGateway = tls.createGateway && !e.gateway;
+  if (ownGateway) {
+    gateway({ name: e.name, selector: gatewaySelector, servers: gatewayServers([e.host], secretName, true) });
+  }
+  return virtualService({
+    name: e.name,
+    gateways: [ownGateway ? e.name : e.gateway ?? "default/default"],
+    hosts: [e.host],
+    http: routes.map((r) => ({
+      match: [{ uri: { prefix: r.prefix } }],
+      route: [{ destination: { host: r.name, port: { number: r.port } } }],
+    })),
+  });
+}
+
+function viaIngress(e: IngressExpose) {
+  return ingress({
+    name: e.name,
+    ingressClassName: e.ingressClassName || undefined,
+    annotations: e.annotations,
+    rules: [
+      {
+        host: e.host,
+        http: {
+          paths: routesOf(e).map((r) => ({
+            path: r.prefix,
+            pathType: "Prefix",
+            backend: { service: { name: r.name, port: { number: r.port } } },
+          })),
+        },
+      },
+    ],
+    // Without `tls` the controller serves its default certificate.
+    tls: [{ hosts: [e.host], secretName: e.tls?.secretName }],
+  } as any);
+}
+
+export const renderExpose = (e: ExposeArgs) => (isIngress(e) ? viaIngress(e) : viaIstio(e));
+
+// Routes a host to workloads. On Devticon clusters the shared default/default
+// Gateway already terminates TLS, so by default there is no Certificate and no
+// Gateway to create.
+export const expose = factory(anySchema, (args) => {
+  checkAt([], isIngress(args) ? ingressSchema : istioSchema, args);
+  checkEach("routes", routeSchema, args.routes);
+  if (args.enabled === false) return;
+  return renderExpose(args);
+});

@@ -1,0 +1,27 @@
+import { workload } from "github.com/devticon/ct@v0.0.0-test";
+
+workload({
+  name: "recreate",
+  image: "api:1",
+  port: 3000,
+  deploymentOverrides: { strategy: { type: "Recreate" }, revisionHistoryLimit: 1, replicas: 1 },
+  serviceOverrides: { ports: [{ name: "grpc", port: 80, targetPort: 3000 }, { name: "admin", port: 81 }] },
+});
+workload({
+  name: "surge",
+  image: "api:1",
+  port: 3000,
+  labels: { team: "core" },
+  deploymentOverrides: {
+    strategy: { rollingUpdate: { maxSurge: 2 } },
+    labels: { tier: "back" },
+    annotations: { a: "b" },
+  },
+  serviceOverrides: { ports: [{ name: "grpc", port: 3000 }], type: "LoadBalancer" },
+});
+workload({
+  name: "unnamed",
+  image: "api:1",
+  port: 3000,
+  serviceOverrides: { ports: [{ port: 80, targetPort: 3000 }], sessionAffinity: "ClientIP" },
+});

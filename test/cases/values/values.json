@@ -1,0 +1,36 @@
+{
+  "workload": {
+    "name": "api",
+    "image": "api:1",
+    "port": 3000,
+    "probes": { "path": "/", "liveness": { "periodSeconds": 5 } },
+    "resources": { "limits": { "memory": "1Gi" } },
+    "hpa": { "min": 1, "max": 2 },
+    "volumes": { "/data": "claim" },
+    "expose": { "host": "api.example.com" },
+    "deploymentOverrides": { "strategy": { "type": "Recreate" }, "template": { "spec": { "containers": [{ "name": "api" }] } } },
+    "serviceOverrides": { "ports": [{ "port": 80 }] }
+  },
+  "expose": {
+    "name": "web",
+    "host": "web.example.com",
+    "tls": { "createCertificate": true },
+    "routes": [{ "prefix": "/", "destination": { "name": "api", "port": 3000 } }]
+  },
+  "postgres": { "name": "db", "migration": { "image": "api:1", "tag": 1234567, "command": ["migrate"] } },
+  "route": {
+    "name": "custom",
+    "host": "api.example.com",
+    "serviceHost": "api",
+    "servicePort": 80,
+    "customGateway": { "httpsRedirect": true }
+  },
+  "observability": {
+    "serviceName": "api",
+    "endpoint": "http://tempo:4317",
+    "serviceVersion": 1234567,
+    "deploymentEnv": "dev",
+    "serviceMonitor": { "port": "http" },
+    "dashboards": { "instanceLabel": "grafana", "entries": [{ "id": "main", "json": { "title": "Main" } }] }
+  }
+}

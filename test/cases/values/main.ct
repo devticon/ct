@@ -1,0 +1,8 @@
+import { expose, observability, postgres, route, workload } from "github.com/devticon/ct@v0.0.0-test";
+
+// Objects taken from Values throw when a key they do not have is read.
+workload(Values.workload);
+expose(Values.expose);
+postgres(Values.postgres);
+route(Values.route);
+observability(Values.observability);

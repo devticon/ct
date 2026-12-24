@@ -1,0 +1,3 @@
+import { otelEnv } from "github.com/devticon/ct@v0.0.0-test";
+
+otelEnv({ serviceName: "a", endpoint: "http://tempo:4317", serviceVersion: "1", deploymentEnv: "dev", tracesSampelr: "x" } as any);
