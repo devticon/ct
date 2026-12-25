@@ -1,129 +1,99 @@
-import { certificate } from "github.com/cloudticon/k8s@master/resources/cert-manager-io/v1";
-import {
-  gateway,
-  virtualService,
-} from "github.com/cloudticon/k8s@master/resources/networking-istio-io/v1beta1";
+import { z, type Infer } from "./k8s.ct";
+import { checkAt, enabledField, factory, typed } from "./input.ct";
+import { certificate, gatewaySelector, gatewayServers, gatewayV1beta1, virtualServiceV1beta1 } from "./istio.ct";
 
-interface CustomGatewayArgs {
-  enabled?: boolean;
-  host: string;
-  httpsRedirect: boolean;
-  issuer?: string;
-  selector?: Record<string, string>;
-}
+const customGatewayShape = {
+  httpsRedirect: z.boolean().describe("Redirect HTTP to HTTPS."),
+  issuer: z.string().optional().describe("ClusterIssuer (default letsencrypt-cf-prod)."),
+  selector: z.record(z.string()).optional().describe('Labels of the gateway pods (default { app: "istio-gateway" }).'),
+};
 
 // Custom Istio Gateway + cert-manager Certificate for projects that need a
 // dedicated gateway alongside the cluster-default `default/default`.
-// Default issuer is letsencrypt-cf-prod (DNS-01 with Cloudflare).
-export const customGateway = (args: CustomGatewayArgs) => {
-  if (args.enabled === false) return;
+// Default issuer is letsencrypt-cf-prod (DNS-01 with Cloudflare): the
+// certificate covers a wildcard, which HTTP-01 cannot prove.
+export const customGateway = factory(
+  z.object({ enabled: enabledField, host: z.string(), ...customGatewayShape }),
+  (args) => {
+    if (args.enabled === false) return;
 
-  certificate({
-    name: args.host,
-    namespace: "istio-system",
-    dnsNames: [args.host, `*.${args.host}`],
-    issuerRef: {
-      group: "cert-manager.io",
-      kind: "ClusterIssuer",
-      name: args.issuer ?? "letsencrypt-cf-prod",
-    },
-    secretName: args.host,
-  } as any);
+    const hosts = [args.host, `*.${args.host}`];
+    certificate({
+      name: args.host,
+      namespace: "istio-system",
+      dnsNames: hosts,
+      issuerRef: {
+        group: "cert-manager.io",
+        kind: "ClusterIssuer",
+        name: args.issuer ?? "letsencrypt-cf-prod",
+      },
+      secretName: args.host,
+    });
 
-  gateway({
-    name: "custom",
-    annotations: { "argocd.argoproj.io/sync-wave": "-100" },
-    selector: args.selector ?? { app: "istio-gateway" },
-    servers: [
-      {
-        hosts: [args.host, `*.${args.host}`],
-        port: { name: "http", number: 80, protocol: "HTTP" },
-        tls: { httpsRedirect: args.httpsRedirect },
-      },
-      {
-        hosts: [args.host, `*.${args.host}`],
-        port: { name: "https", number: 443, protocol: "HTTPS" },
-        tls: { credentialName: args.host, mode: "SIMPLE" },
-      },
-    ],
-  } as any);
+    gatewayV1beta1({
+      name: "custom",
+      annotations: { "argocd.argoproj.io/sync-wave": "-100" },
+      selector: args.selector ?? gatewaySelector,
+      servers: gatewayServers(hosts, args.host, args.httpsRedirect),
+    });
+  },
+);
+
+const routeShape = {
+  enabled: enabledField,
+  name: z.string(),
+  host: z.string(),
+  serviceHost: z.string(),
+  servicePort: z.number(),
+  gateways: z.array(z.string()).optional().describe("Replaces the default list of Gateways."),
 };
-
-interface SingleHostRouteArgs {
-  enabled?: boolean;
-  name: string;
-  host: string;
-  serviceHost: string;
-  servicePort: number;
-  customGateway?: boolean;
-  gateways?: string[];
-}
 
 // VirtualService routing all `/` traffic to one Service. Uses
 // `default/default` gateway by default; opt in to `custom` via flag, or
 // override fully with `gateways`.
-export const singleHostRoute = (args: SingleHostRouteArgs) => {
-  if (args.enabled === false) return;
+export const singleHostRoute = factory(
+  z.object({
+    ...routeShape,
+    customGateway: z.boolean().optional().describe("Also attach to the Gateway `custom` (default false)."),
+  }),
+  (args) => {
+    if (args.enabled === false) return;
 
-  const gateways = args.gateways ?? [
-    "default/default",
-    ...(args.customGateway ? ["custom"] : []),
-  ];
-
-  return virtualService({
-    name: args.name,
-    gateways,
-    hosts: [args.host],
-    http: [
-      {
-        match: [{ uri: { prefix: "/" } }],
-        route: [
-          {
-            destination: {
-              host: args.serviceHost,
-              port: { number: args.servicePort },
+    return virtualServiceV1beta1({
+      name: args.name,
+      gateways: args.gateways ?? ["default/default", ...(args.customGateway ? ["custom"] : [])],
+      hosts: [args.host],
+      http: [
+        {
+          match: [{ uri: { prefix: "/" } }],
+          route: [
+            {
+              destination: { host: args.serviceHost, port: { number: args.servicePort } },
+              weight: 100,
             },
-            weight: 100,
-          },
-        ],
-      },
-    ],
-  } as any);
-};
+          ],
+        },
+      ],
+    });
+  },
+);
 
-type CustomGatewayOpts = Omit<CustomGatewayArgs, "host" | "enabled">;
-
-interface RouteArgs {
-  enabled?: boolean;
-  name: string;
-  host: string;
-  serviceHost: string;
-  servicePort: number;
-  customGateway?: false | CustomGatewayOpts;
-  gateways?: string[];
-}
+const customGatewaySchema = z.object(customGatewayShape);
 
 // Bundle: VirtualService + optional dedicated Istio Gateway/cert. Pass an
 // object to `customGateway` to spin one up alongside `default/default`; pass
 // `false` (or omit) to use only `default/default`.
-export const route = (args: RouteArgs) => {
-  if (args.enabled === false) return;
+export const route = factory(
+  z.object({
+    ...routeShape,
+    customGateway: typed<false | Infer<typeof customGatewaySchema>>().optional()
+      .describe("false (default) or { httpsRedirect, issuer, selector }."),
+  }),
+  ({ enabled, customGateway: own, ...args }) => {
+    if (own) checkAt(["customGateway"], customGatewaySchema, own);
+    if (enabled === false) return;
 
-  const useCustom = args.customGateway && args.customGateway !== false;
-
-  singleHostRoute({
-    name: args.name,
-    host: args.host,
-    serviceHost: args.serviceHost,
-    servicePort: args.servicePort,
-    customGateway: !!useCustom,
-    gateways: args.gateways,
-  });
-
-  if (useCustom) {
-    customGateway({
-      host: args.host,
-      ...(args.customGateway as CustomGatewayOpts),
-    });
-  }
-};
+    singleHostRoute({ ...args, customGateway: Boolean(own) });
+    if (own) customGateway({ host: args.host, ...own });
+  },
+);

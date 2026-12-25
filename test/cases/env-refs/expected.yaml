@@ -1,0 +1,224 @@
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: api
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: api
+  namespace: test
+spec:
+  ports:
+    - port: 3000
+  selector:
+    app: api
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: api
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: api
+  namespace: test
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: api
+  template:
+    metadata:
+      labels:
+        app: api
+    spec:
+      containers:
+        - env:
+            - name: SECRET
+              valueFrom:
+                secretKeyRef:
+                  key: b
+                  name: a
+            - name: BASE
+              valueFrom:
+                secretKeyRef:
+                  key: b
+                  name: a
+            - name: SECRET_COPY
+              valueFrom:
+                secretKeyRef:
+                  key: b
+                  name: a
+            - name: CONFIG_COPY
+              valueFrom:
+                configMapKeyRef:
+                  key: d
+                  name: c
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  key: endpoint
+                  name: db
+          image: api:1
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          name: api
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            limits:
+              cpu: 500m
+              memory: 256Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi
+      initContainers:
+        - env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  key: endpoint
+                  name: db
+            - name: SECRET
+              valueFrom:
+                secretKeyRef:
+                  key: b
+                  name: a
+            - name: CONFIG
+              valueFrom:
+                configMapKeyRef:
+                  key: d
+                  name: c
+          image: api:1
+          name: init
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: postgres-db-migrate-1
+  namespace: test
+spec:
+  activeDeadlineSeconds: 120
+  backoffLimit: 3
+  template:
+    spec:
+      containers:
+        - command:
+            - migrate
+          env:
+            - name: SECRET
+              valueFrom:
+                secretKeyRef:
+                  key: b
+                  name: a
+            - name: BASE
+              valueFrom:
+                secretKeyRef:
+                  key: b
+                  name: a
+          image: api:1
+          name: migrate
+      imagePullSecrets: []
+      restartPolicy: Never
+  ttlSecondsAfterFinished: 300
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: seed-1
+  namespace: test
+spec:
+  activeDeadlineSeconds: 120
+  backoffLimit: 3
+  template:
+    spec:
+      containers:
+        - command:
+            - seed
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  key: endpoint
+                  name: db
+            - name: SECRET
+              valueFrom:
+                secretKeyRef:
+                  key: b
+                  name: a
+            - name: CONFIG
+              valueFrom:
+                configMapKeyRef:
+                  key: d
+                  name: c
+            - name: BASE
+              valueFrom:
+                configMapKeyRef:
+                  key: d
+                  name: c
+            - name: PLAIN
+              value: text
+          image: api:1
+          name: migrate
+      imagePullSecrets: []
+      restartPolicy: Never
+  ttlSecondsAfterFinished: 300
+---
+apiVersion: apps.cloudticon.com/v1alpha1
+kind: Hasura
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: hasura
+  namespace: test
+spec:
+  adminSecret:
+    key: admin
+    name: hasura
+  databaseUrl:
+    key: endpoint
+    name: db
+  env:
+    - name: DATABASE_URL
+      valueFrom:
+        secretKeyRef:
+          key: endpoint
+          name: db
+    - name: SECRET
+      valueFrom:
+        secretKeyRef:
+          key: b
+          name: a
+    - name: CONFIG
+      valueFrom:
+        configMapKeyRef:
+          key: d
+          name: c
+---
+apiVersion: apps.cloudticon.com/v1alpha1
+kind: Postgres
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: postgres
+  namespace: test
+spec:
+  secret: db

@@ -1,27 +1,36 @@
-import { env } from "github.com/cloudticon/k8s-factories@master";
+import { z, type Infer, type ZType } from "./k8s.ct";
+import { enabledField, factory } from "./input.ct";
+import { env } from "./env.ct";
 import { postgres as basePostgres } from "./apps-cloudticon-com/v1alpha1.ts";
-import { dbMigrationJob, type DbMigrationJobArgs } from "./migration.ct";
+import { crdShape } from "./crd.ct";
+import { dbMigrationJob, migrationShape } from "./migration.ct";
 
-type DbMigrationOpts = Omit<DbMigrationJobArgs, "name" | "dbSecret"> & {
-  name?: string;
-};
+const migrationSchema = z.object({
+  ...migrationShape,
+  name: z.string().optional().describe("Default <name>-db-migrate."),
+});
 
 type PostgresArgs = Omit<Parameters<typeof basePostgres>[0], "secret"> & {
   secret?: string;
   enabled?: boolean;
-  migration?: DbMigrationOpts;
+  migration?: Infer<typeof migrationSchema>;
 };
+
+const postgresSchema = z.object({
+  ...crdShape(basePostgres),
+  enabled: enabledField,
+  secret: z.string().optional().describe("Secret with the connection data (default db)."),
+  migration: migrationSchema.optional().describe("Options of dbMigrationJob; its dbSecret is `secret`."),
+}) as ZType<any> as ZType<PostgresArgs>;
 
 export interface PostgresHandle {
   envUrl(): ReturnType<typeof env.secret> | undefined;
 }
 
-export const postgres = (args: PostgresArgs): PostgresHandle => {
-  const enabled = args.enabled !== false;
-  const secret = args.secret ?? "db";
-  if (!enabled) return { envUrl: () => undefined };
+export const postgres = factory(postgresSchema, (args): PostgresHandle => {
+  const { enabled, migration, secret = "db", ...rest } = args;
+  if (enabled === false) return { envUrl: () => undefined };
 
-  const { enabled: _e, migration, ...rest } = args;
   basePostgres({ ...rest, secret });
 
   if (migration) {
@@ -35,4 +44,4 @@ export const postgres = (args: PostgresArgs): PostgresHandle => {
   return {
     envUrl: () => env.secret(secret, "endpoint"),
   };
-};
+});

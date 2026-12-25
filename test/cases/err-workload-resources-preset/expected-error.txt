@@ -1,0 +1,3 @@
+main.ct:3:
+resources: expected one of "small", "medium", "large", got "medum"
+did you mean "medium"?

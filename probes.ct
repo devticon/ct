@@ -1,0 +1,55 @@
+import { z, type Infer } from "./k8s.ct";
+import { checkAt, isObject, typed } from "./input.ct";
+
+const probeSchema = z.object({
+  path: z.string().optional(),
+  port: z.number().optional(),
+  initialDelaySeconds: z.number().optional(),
+  periodSeconds: z.number().optional(),
+  timeoutSeconds: z.number().optional(),
+  failureThreshold: z.number().optional(),
+});
+type ProbeOptions = Infer<typeof probeSchema>;
+
+const probesSchema = z.object({
+  path: z.string().optional(),
+  port: z.number().optional(),
+  liveness: typed<ProbeOptions | false>().optional(),
+  readiness: typed<ProbeOptions | false>().optional(),
+  startup: typed<ProbeOptions | false>().optional(),
+});
+/** `false`, the path of liveness and readiness, or an object. */
+export type Probes = false | string | Infer<typeof probesSchema>;
+
+export function checkProbes(probes: Probes | undefined) {
+  if (probes === undefined || probes === false) return;
+  checkAt(["probes"], isObject(probes) ? probesSchema : z.string(), probes);
+  if (!isObject(probes)) return;
+  for (const kind of ["liveness", "readiness", "startup"] as const) {
+    if (probes[kind]) checkAt(["probes", kind], probeSchema, probes[kind]);
+  }
+}
+
+const timing = {
+  liveness: { initialDelaySeconds: 15, periodSeconds: 20 },
+  readiness: { initialDelaySeconds: 5, periodSeconds: 10 },
+  startup: { periodSeconds: 2, failureThreshold: 30 },
+};
+
+/** Probes for `app.web`: HTTP GET on the container port, with Devticon's timings. */
+export function podProbes(probes: Probes, containerPort: number) {
+  if (!probes) return undefined;
+  const p = typeof probes === "string" ? { path: probes } : probes;
+  const probe = (kind: keyof typeof timing) => {
+    const own = p[kind];
+    // `path` turns liveness and readiness on; startup only runs when asked for.
+    if (own === false || (!own && (kind === "startup" || !p.path))) return undefined;
+    const { path, port, ...rest } = own || {};
+    return {
+      httpGet: { path: path ?? p.path, port: port ?? p.port ?? containerPort },
+      ...timing[kind],
+      ...rest,
+    };
+  };
+  return { liveness: probe("liveness"), readiness: probe("readiness"), startup: probe("startup") };
+}

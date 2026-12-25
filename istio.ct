@@ -1,0 +1,45 @@
+import { resource, z } from "./k8s.ct";
+
+// cloudticon/k8s has only built-in kinds since it is tagged, so the Istio and
+// cert-manager kinds the factories render are defined here, with the fields
+// they set.
+const virtualServiceSpec = {
+  gateways: z.array(z.string()),
+  hosts: z.array(z.string()),
+  http: z.array(z.record(z.unknown())),
+};
+const gatewaySpec = {
+  selector: z.record(z.string()),
+  servers: z.array(z.record(z.unknown())),
+};
+
+// `expose` renders v1; the factories of gateway.ct render v1beta1.
+export const virtualService = resource("networking.istio.io/v1", "VirtualService", { spec: virtualServiceSpec });
+export const gateway = resource("networking.istio.io/v1", "Gateway", { spec: gatewaySpec });
+export const virtualServiceV1beta1 = resource("networking.istio.io/v1beta1", "VirtualService", { spec: virtualServiceSpec });
+export const gatewayV1beta1 = resource("networking.istio.io/v1beta1", "Gateway", { spec: gatewaySpec });
+
+export const certificate = resource("cert-manager.io/v1", "Certificate", {
+  spec: {
+    dnsNames: z.array(z.string()),
+    issuerRef: z.object({ group: z.string().optional(), kind: z.string(), name: z.string() }),
+    secretName: z.string(),
+  },
+});
+
+/** Labels of the Istio ingress gateway pods on every Devticon cluster. */
+export const gatewaySelector = { app: "istio-gateway" };
+
+/** HTTP on 80 and HTTPS on 443 with the certificate from `credentialName`. */
+export const gatewayServers = (hosts: string[], credentialName: string, httpsRedirect: boolean) => [
+  {
+    hosts,
+    port: { name: "http", number: 80, protocol: "HTTP" },
+    tls: { httpsRedirect },
+  },
+  {
+    hosts,
+    port: { name: "https", number: 443, protocol: "HTTPS" },
+    tls: { credentialName, mode: "SIMPLE" },
+  },
+];

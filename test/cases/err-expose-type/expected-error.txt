@@ -1,0 +1,2 @@
+main.ct:3:
+type: expected one of "istio", "ingress", got "istoi"

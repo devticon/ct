@@ -1,0 +1,3 @@
+main.ct:3:
+tracesSampelr: unknown field "tracesSampelr"
+did you mean "tracesSampler"?

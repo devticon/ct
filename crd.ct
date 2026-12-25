@@ -1,0 +1,15 @@
+import { z, type ZType } from "./k8s.ct";
+
+/**
+ * Input fields of a CRD factory: metadata and the top-level fields of its spec.
+ * What is inside a spec field ct checks itself, with the schema of the CRD.
+ */
+export const crdShape = (crd: { openAPISchema: { spec: Record<string, unknown> } }) => ({
+  ...(Object.fromEntries(
+    Object.keys(crd.openAPISchema.spec.properties as object).map((field) => [field, z.unknown().optional()]),
+  ) as Record<never, ZType<any>>),
+  name: z.string(),
+  namespace: z.string().optional(),
+  labels: z.record(z.string()).optional(),
+  annotations: z.record(z.string()).optional(),
+});

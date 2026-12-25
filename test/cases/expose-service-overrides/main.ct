@@ -1,0 +1,40 @@
+import { expose, workload } from "github.com/devticon/ct@v0.0.0-test";
+
+// A route goes to the name and the first port of the rendered Service, not to the container port.
+const unnamed = workload({
+  name: "unnamed",
+  image: "api:1",
+  port: 3000,
+  serviceOverrides: { ports: [{ port: 80, targetPort: 3000 }] },
+  expose: { host: "unnamed.example.com" },
+});
+const named = workload({
+  name: "named",
+  image: "api:1",
+  port: 3000,
+  serviceOverrides: { name: "named-svc", ports: [{ name: "http", port: 80, targetPort: 3000 }, { name: "admin", port: 81 }] },
+  expose: { type: "ingress", host: "named.example.com" },
+});
+const renamed = workload({
+  name: "renamed",
+  image: "api:1",
+  port: 3000,
+  serviceOverrides: { name: "renamed-svc" },
+  expose: { host: "renamed.example.com" },
+});
+
+const routes = [
+  { prefix: "/unnamed", destination: unnamed },
+  { prefix: "/named", destination: named },
+  { prefix: "/renamed", destination: renamed },
+];
+expose({ name: "istio", host: "istio.example.com", routes });
+expose({ type: "ingress", name: "ingress", host: "ingress.example.com", routes });
+
+// The handle itself keeps the options of the workload.
+workload({
+  name: "client",
+  image: "client:1",
+  port: 3000,
+  env: { URL: named.url("http"), NAME: named.name, PORT: named.port },
+});

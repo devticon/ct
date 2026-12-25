@@ -1,0 +1,28 @@
+{
+  "image": {
+    "name": "ghcr.io/example/myapp",
+    "tag": "1.2.3"
+  },
+  "imagePullSecrets": [
+    "ghcr"
+  ],
+  "host": "myapp.example.com",
+  "customGateway": true,
+  "secretEnv": "dev",
+  "projectSecrets": {
+    "enabled": true,
+    "project": "myapp"
+  },
+  "postgres": {
+    "instances": 1
+  },
+  "migration": {
+    "enabled": true
+  },
+  "redis": {
+    "enabled": false
+  },
+  "observability": {
+    "enabled": true
+  }
+}

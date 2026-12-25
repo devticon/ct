@@ -1,0 +1,3 @@
+import { customGateway } from "github.com/devticon/ct@v0.0.0-test";
+
+customGateway({ host: "own.example.com", httpsRedirect: false, issuer: "own", selector: { app: "own" } });

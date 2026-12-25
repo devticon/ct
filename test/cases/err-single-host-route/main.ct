@@ -1,0 +1,3 @@
+import { singleHostRoute } from "github.com/devticon/ct@v0.0.0-test";
+
+singleHostRoute({ name: "a", host: "a.example.com", serviceHost: "a", servicePort: 80, gatways: ["x/y"] } as any);

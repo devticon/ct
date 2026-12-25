@@ -1,0 +1,66 @@
+import { env, vol, workload } from "github.com/devticon/ct@v0.0.0-test";
+
+workload({
+  name: "api",
+  image: "api:1",
+  port: 3000,
+  replicas: 3,
+  tty: true,
+  command: ["node"],
+  args: ["server.js"],
+  env: {
+    PLAIN: "text",
+    NUMBER: 5,
+    TRUE: true,
+    SECRET: env.secret("db", "endpoint"),
+    CONFIG: env.configMap("settings", "LEVEL"),
+    DROPPED_UNDEFINED: undefined,
+    DROPPED_FALSE: false,
+  },
+  volumes: {
+    "/data": vol.pvc({ size: "1Gi" }),
+    "/var/lib/app": vol.pvc({ size: "2Gi", storageClass: "ssd", accessMode: "ReadWriteMany" }),
+    "/shared": "existing-claim",
+    "/tmp": vol.emptyDir(),
+    "/cache": vol.emptyDir({ sizeLimit: "100Mi" }),
+    "/etc/config": vol.configMap("settings"),
+    "/etc/secret": vol.secret("db"),
+  },
+  resources: { requests: { cpu: "10m", memory: "32Mi" } },
+  probes: {
+    path: "/ready",
+    port: 9000,
+    liveness: { path: "/live", initialDelaySeconds: 30, timeoutSeconds: 5 },
+    readiness: { periodSeconds: 3, failureThreshold: 2 },
+    startup: {},
+  },
+  hpa: { min: 2, max: 5, cpu: 80, memory: 70 },
+  labels: { team: "core" },
+  annotations: { "reloader.stakater.com/auto": "true" },
+  imagePullSecrets: ["ghcr"],
+  serviceType: "NodePort",
+  expose: {
+    type: "ingress",
+    host: "api.example.com",
+    routePrefix: "/api",
+    ingressClassName: "nginx",
+    annotations: { a: "b" },
+    tls: { secretName: "api-tls" },
+  },
+});
+
+workload({
+  name: "probes",
+  image: "api:1",
+  port: 3000,
+  resources: "small",
+  probes: { liveness: { path: "/live" }, readiness: { path: "/ready", port: 9000 } },
+});
+workload({
+  name: "readiness-off",
+  image: "api:1",
+  port: 3000,
+  resources: "large",
+  probes: { path: "/", readiness: false },
+  hpa: { min: 1, max: 2 },
+});

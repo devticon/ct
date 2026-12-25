@@ -1,0 +1,195 @@
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: recreate
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: recreate
+  namespace: test
+spec:
+  ports:
+    - name: grpc
+      port: 80
+      targetPort: 3000
+    - name: admin
+      port: 81
+  selector:
+    app: recreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: surge
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+    team: core
+  name: surge
+  namespace: test
+spec:
+  ports:
+    - name: grpc
+      port: 3000
+  selector:
+    app: surge
+  type: LoadBalancer
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app: unnamed
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: unnamed
+  namespace: test
+spec:
+  ports:
+    - port: 80
+      targetPort: 3000
+  selector:
+    app: unnamed
+  sessionAffinity: ClientIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: recreate
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: recreate
+  namespace: test
+spec:
+  replicas: 1
+  revisionHistoryLimit: 1
+  selector:
+    matchLabels:
+      app: recreate
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: recreate
+    spec:
+      containers:
+        - image: api:1
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          name: recreate
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            limits:
+              cpu: 500m
+              memory: 256Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  annotations:
+    a: b
+  labels:
+    app: surge
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+    tier: back
+  name: surge
+  namespace: test
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: surge
+  strategy:
+    rollingUpdate:
+      maxSurge: 2
+  template:
+    metadata:
+      labels:
+        app: surge
+        team: core
+    spec:
+      containers:
+        - image: api:1
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          name: surge
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            limits:
+              cpu: 500m
+              memory: 256Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app: unnamed
+    app.kubernetes.io/managed-by: ct
+    ct.cloudticon.com/instance: test
+  name: unnamed
+  namespace: test
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: unnamed
+  template:
+    metadata:
+      labels:
+        app: unnamed
+    spec:
+      containers:
+        - image: api:1
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          name: unnamed
+          ports:
+            - containerPort: 3000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            limits:
+              cpu: 500m
+              memory: 256Mi
+            requests:
+              cpu: 100m
+              memory: 128Mi

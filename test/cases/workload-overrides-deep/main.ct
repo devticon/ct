@@ -1,0 +1,16 @@
+import { workload } from "github.com/devticon/ct@v0.0.0-test";
+
+// New with k8s-factories v1.1.0: overrides merge deeply, a null removes a field.
+workload({
+  name: "api",
+  image: "api:1",
+  port: 3000,
+  labels: { team: "core" },
+  hpa: { min: 2, max: 4, cpu: 80 },
+  env: { NULL: null },
+  deploymentOverrides: {
+    replicas: null,
+    strategy: undefined,
+    template: { spec: { priorityClassName: "high", containers: [{ name: "api", workingDir: "/app" }] } },
+  },
+});

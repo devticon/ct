@@ -1,0 +1,19 @@
+import { expose } from "github.com/devticon/ct@v0.0.0-test";
+
+const api = { metadata: { name: "api" }, spec: { ports: [{ port: 3000 }] } };
+const docs = { metadata: { name: "docs" }, spec: { ports: [{ port: 80 }] } };
+
+expose({
+  name: "cert",
+  host: "cert.example.com",
+  tls: { createCertificate: true },
+  routes: [{ prefix: "/docs", destination: docs }, false, undefined, { prefix: "/", destination: api }],
+});
+expose({
+  name: "named",
+  host: "named.example.com",
+  gateway: "infra/main",
+  tls: { issuer: "own", secretName: "own-secret", certificateName: "own-cert", createCertificate: true, createGateway: true },
+  routes: [{ prefix: "/", destination: api }],
+});
+expose({ enabled: false, name: "off", host: "off.example.com", routes: [] });

@@ -4,7 +4,7 @@
  * DO NOT MODIFY IT BY HAND.
  */
 
-import { resource, z } from "github.com/cloudticon/k8s@master";
+import { resource, z } from "github.com/cloudticon/k8s@v1.36.2";
 
 export const k3sCluster = /* @__PURE__ */ resource(
   "cluster.cloudticon.com/v1",
